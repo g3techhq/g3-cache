@@ -9,7 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
-dioxus = { version = "=0.7.9", features = ["fullstack"] }
+dioxus = { version = "=0.8.0-alpha.3", features = ["fullstack"] }
 g3-cache = { path = ".." }
 serde = { version = "1.0.217", features = ["derive"] }
 
@@ -18,3 +18,8 @@ default = ["web"]
 web = ["dioxus/web", "g3-cache/web"]
 mobile = ["dioxus/mobile", "g3-cache/mobile"]
 server = ["dioxus/server", "g3-cache/server"]
+
+[patch.crates-io]
+# Dioxus fork (upstream main + g3 commits; see G3-PATCHES.md there). Local
+# builds use the sibling checkouts via Projects/.cargo/config.toml.
+dioxus = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }

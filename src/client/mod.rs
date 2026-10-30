@@ -638,7 +638,7 @@ mod tests {
     async fn settle(dom: &mut VirtualDom) {
         for _ in 0..20 {
             tokio::select! {
-                () = dom.wait_for_work() => { dom.render_immediate(&mut dioxus_core::NoOpMutations); }
+                () = dom.wait_for_work() => { dom.render_immediate(&mut dioxus::core::NoOpMutations); }
                 () = tokio::time::sleep(std::time::Duration::from_millis(20)) => return,
             }
         }
