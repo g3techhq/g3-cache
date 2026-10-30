@@ -83,12 +83,15 @@ mod backend {
 
         let context = ndk_context::android_context();
         // SAFETY: `ndk_context` hands out the process's live JavaVM and
-        // Activity pointers, which outlive this call.
+        // Application context, which outlive this call. Dioxus stores the
+        // Application rather than the Activity, so an Activity recreated on
+        // rotation never leaves this pointer dangling; `getCacheDir` is a
+        // `Context` method and answers the same on either.
         let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.ok()?;
         let mut env = vm.attach_current_thread().ok()?;
-        let activity = unsafe { JObject::from_raw(context.context().cast()) };
+        let application = unsafe { JObject::from_raw(context.context().cast()) };
         let dir = env
-            .call_method(&activity, "getCacheDir", "()Ljava/io/File;", &[])
+            .call_method(&application, "getCacheDir", "()Ljava/io/File;", &[])
             .ok()?
             .l()
             .ok()?;
