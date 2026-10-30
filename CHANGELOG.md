@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Build against Dioxus `=0.8.0-alpha.3` from the Gateway3B fork (upstream
+  `main` plus g3 commits), taken through `[patch.crates-io]`. Apps must use
+  the same fork; the 0.2 releases stay on Dioxus 0.7.9.
 - Reject staged local shared-library dependencies in the commit hook.
 
 - Bound client memory and persistent storage with configurable `max_entries` (256) and `max_bytes` (32 MiB payload estimate); evict old entries and remove expired disk answers.

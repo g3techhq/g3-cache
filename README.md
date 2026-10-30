@@ -11,9 +11,19 @@ the wrong place.
 
 ## Setup
 
+`main` builds against Dioxus `=0.8.0-alpha.3` from the
+[Gateway3B fork](https://github.com/Gateway3B/dioxus) and is not published
+until Dioxus 0.8.0 ships; the 0.2 releases on crates.io are for Dioxus 0.7.9.
+Until then, take both from git:
+
 ```toml
 [dependencies]
+dioxus = { version = "=0.8.0-alpha.3", features = ["fullstack"] }
 g3-cache = "0.2"
+
+[patch.crates-io]
+dioxus = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
+g3-cache = { git = "https://github.com/g3techhq/g3-cache", branch = "main" }
 
 [features]
 web = ["dioxus/web", "g3-cache/web"]          # IndexedDB store

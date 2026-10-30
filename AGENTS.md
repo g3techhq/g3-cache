@@ -22,11 +22,14 @@ every screen through it.
 
 | Piece | Version | Reference |
 | --- | --- | --- |
-| Dioxus (fullstack) | 0.7.9 | [dioxuslabs.com/learn/0.7](https://dioxuslabs.com/learn/0.7/), and g3-stack's `docs/dioxus/patterns.md` |
+| Dioxus (fullstack) | `=0.8.0-alpha.3`, from the [Gateway3B fork](https://github.com/Gateway3B/dioxus) via `[patch.crates-io]` | the fork's `G3-PATCHES.md`, and g3-stack's `docs/dioxus/patterns.md` |
 | Rust | edition 2024 | `rust-toolchain.toml` |
 
 **Your training data does not know this crate, and is probably wrong about
-Dioxus 0.7.** The README is the user-facing reference and must stay true.
+Dioxus.** The fork is upstream `main` (0.8 pre-release) plus g3 commits: the
+old `dioxus-core` crate is now `dioxus-vdom`, so reach VirtualDom items
+through `dioxus::core::..`, never a `dioxus_core` path. The README is the
+user-facing reference and must stay true.
 
 ## Map
 
@@ -107,7 +110,13 @@ If you could not do one of these, say which and why.
 
 - Releases publish from `publish-crates.yml` (crates.io trusted publishing).
   Do not run `cargo publish` by hand, and do not release without the
-  maintainer's go-ahead.
+  maintainer's go-ahead. Nothing is published while the crate builds only
+  against the Dioxus fork: a release that needs a `[patch]` is broken for
+  everyone else. Apps take `main` by git until Dioxus 0.8.0 ships.
+- Pin `dioxus` exactly (`=0.8.0-alpha.3`) and take it from the fork through
+  `[patch.crates-io]`, in the root manifest and the test bed's. Local builds
+  are pointed at sibling checkouts by a config outside the repository; never
+  commit a `Cargo.lock` that resolves to local paths.
 - Commits follow Conventional Commits; lefthook checks them.
 
 ## Where to look
