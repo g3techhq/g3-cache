@@ -25,6 +25,9 @@ confidence-threshold = 0.8
 exceptions = [
     # The Mozilla CA certificate dataset, through the HTTP client stack.
     { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    # The same dataset for rustls-platform-verifier, which the fork's
+    # dioxus-fullstack pulls in through reqwest 0.13.
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
 ]
 
 [licenses.private]
