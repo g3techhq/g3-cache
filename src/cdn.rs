@@ -127,7 +127,9 @@ where
     S::Future: Send + 'static,
 {
     type Response = Response<ResBody>;
+
     type Error = S::Error;
+
     type Future = BoxFuture<Result<Self::Response, Self::Error>>;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
@@ -197,7 +199,9 @@ where
     S::Future: Send + 'static,
 {
     type Response = Response<ResBody>;
+
     type Error = S::Error;
+
     type Future = BoxFuture<Result<Self::Response, Self::Error>>;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {

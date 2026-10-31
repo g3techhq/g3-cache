@@ -7,10 +7,12 @@ setup:
     lefthook install
 
 format:
+    cargo fmt --manifest-path testbed/Cargo.toml
     cargo fmt --all
     cargo fmt --manifest-path macros/Cargo.toml
 
 format-check:
+    cargo fmt --manifest-path testbed/Cargo.toml -- --check
     cargo fmt --all -- --check
     cargo fmt --manifest-path macros/Cargo.toml -- --check
 
@@ -27,6 +29,7 @@ lint:
     cargo clippy --manifest-path macros/Cargo.toml --all-targets --no-deps
 
 lint-strict:
+    cargo clippy --manifest-path testbed/Cargo.toml --all-targets --no-deps -- -D warnings
     cargo clippy --all-targets --no-deps --features server -- -D warnings
     cargo clippy --no-deps --features mobile -- -D warnings
     cargo clippy --no-deps --features desktop -- -D warnings
@@ -64,3 +67,13 @@ package:
 testbed:
     cargo check --manifest-path testbed/Cargo.toml --no-default-features --features server
     cargo check --manifest-path testbed/Cargo.toml --target wasm32-unknown-unknown
+
+# Readability rules inside RSX, checked without rewriting source.
+style-check:
+    python scripts/rust_style.py
+
+style-report:
+    python scripts/rust_style.py --report
+
+style-test:
+    python scripts/test_rust_style.py

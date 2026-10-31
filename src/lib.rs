@@ -205,15 +205,18 @@
 #![warn(missing_docs)]
 
 mod client;
+
 mod key;
 
 #[cfg(feature = "server")]
 pub mod cdn;
+
 #[cfg(feature = "server")]
 pub mod server;
 
 #[cfg(feature = "server")]
 pub use cdn::cdn_cache_guard;
+
 #[cfg(feature = "server")]
 pub use server::ServerCache;
 
@@ -231,6 +234,7 @@ pub use key::{CacheKey, CacheableFn};
 pub mod __private {
     #[cfg(feature = "server")]
     pub use crate::cdn::cdn_cache_for;
+
     #[cfg(feature = "server")]
     pub use crate::server::__private::*;
 

@@ -124,3 +124,8 @@ If you could not do one of these, say which and why.
 - `README.md`: setup per feature, usage, choosing a cache
 - `CHANGELOG.md`: what changed between versions
 - The consuming apps' `src/data_change.rs`, for how invalidation is organized
+
+## Readability
+
+Follow [docs/code-style.md](docs/code-style.md) for Rust imports, section spacing
+and RSX layout. Run `python scripts/rust_style.py --staged` before committing.

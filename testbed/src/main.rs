@@ -24,6 +24,7 @@ pub struct Trending {
 #[get("/api/trending?kind")]
 pub async fn get_trending(kind: Option<String>) -> Result<Trending> {
     use std::sync::atomic::{AtomicU32, Ordering};
+
     static CALLS: AtomicU32 = AtomicU32::new(0);
     let calls = CALLS.fetch_add(1, Ordering::SeqCst) + 1;
     let titles = match kind.as_deref() {
@@ -42,7 +43,9 @@ pub async fn get_title(id: String) -> Result<String> {
         sync::atomic::{AtomicU32, Ordering},
         time::Duration,
     };
+
     static CATALOG_SIZE: ServerCache<(), u32> = ServerCache::new(Duration::from_secs(60 * 60), 1);
+
     static LOOKUPS: AtomicU32 = AtomicU32::new(0);
 
     let size = CATALOG_SIZE

@@ -2,6 +2,7 @@
 //! use it, and [`use_cached`] for how a read is answered.
 
 mod hook;
+
 mod store;
 
 pub use hook::*;
@@ -195,11 +196,15 @@ struct MemoryEntry {
 
 thread_local! {
     static OWNER_GENERATION: Cell<u64> = const { Cell::new(0) };
+
     static ACCESS: Cell<u64> = const { Cell::new(0) };
+
     static MEMORY: RefCell<BTreeMap<CacheKey, MemoryEntry>> = const { RefCell::new(BTreeMap::new()) };
+
     /// Whether this run has called `set_cache_owner`, which allows writing to the
     /// persistent store.
     static OWNER_SET: Cell<bool> = const { Cell::new(false) };
+
     /// Whether the persistent store holds a signed-in owner's data, which
     /// allows reading it. Checked once, on the first restore.
     static STORE_OWNED: Cell<Option<bool>> = const { Cell::new(None) };

@@ -150,6 +150,7 @@ mod tests {
     #[tokio::test]
     async fn answers_are_shared_and_errors_are_not_kept() {
         static CACHE: ServerCache<u32, u32> = ServerCache::new(Duration::from_secs(60), 100);
+
         static CALLS: AtomicU32 = AtomicU32::new(0);
 
         let fetch = || async {

@@ -134,6 +134,7 @@ pub(crate) fn fn_name<F>() -> &'static str {
 pub trait CacheableFn<Args>: 'static {
     /// The `Ok` value.
     type Output;
+
     /// The future the function returns.
     type Future: Future<Output = dioxus::Result<Self::Output>> + 'static;
 
@@ -149,9 +150,10 @@ macro_rules! impl_server_fn {
             Fut: Future<Output = dioxus::Result<T>> + 'static,
         {
             type Output = T;
+
             type Future = Fut;
 
-            #[allow(non_snake_case)]
+            #[allow(non_snake_case, reason = "Dioxus components and native FFI methods keep their framework names.")]
             fn call_with(&self, ($($arg,)*): ($($arg,)*)) -> Fut {
                 (self)($($arg),*)
             }

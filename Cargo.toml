@@ -69,3 +69,7 @@ features = ["server"]
 # Dioxus fork (upstream main + g3 commits; see G3-PATCHES.md there). Local
 # builds use the sibling checkouts via Projects/.cargo/config.toml.
 dioxus = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
+
+[lints.clippy]
+cloned_instead_of_copied = "warn"
+allow_attributes_without_reason = "warn"

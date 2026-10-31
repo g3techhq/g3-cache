@@ -283,7 +283,7 @@ pub(crate) fn expand(attr: TokenStream2, item: TokenStream2) -> syn::Result<Toke
         let capacity = args.capacity;
         let body = function.block.clone();
         let span = function.block.span();
-        *function.block = syn::parse2(quote_spanned! {span=> {
+        *function.block = syn::parse2(quote_spanned! {span => {
             static __G3_CACHE_SHARED: ::g3_cache::__private::SharedCache<#ok> =
                 ::g3_cache::__private::SharedCache::new(::core::time::Duration::from_secs(#secs), #capacity);
             let __g3_cache_key = ::g3_cache::__private::args_key(&(#(&#arg_names,)*));
