@@ -13,6 +13,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Bound client memory and persistent storage with configurable `max_entries` (256) and `max_bytes` (32 MiB payload estimate); evict old entries and remove expired disk answers.
 - Reject late restores and fetches from previous cache owners and immediately hide their mounted answers.
+- Keep the client cache once per process rather than per thread. On Android,
+  Dioxus runs event handlers on WebView worker threads, where `Cached::peek`
+  answered `None` for a screen showing data, and `update_cached` and
+  invalidations missed what screens read. Cached values must now be
+  `Send + Sync`.
 
 ## [0.2.0] - 2026-09-26
 

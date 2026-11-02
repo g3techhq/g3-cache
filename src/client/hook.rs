@@ -138,7 +138,7 @@ pub fn use_cached<F, Args>(server_fn: F, args: Args) -> Cached<F::Output>
 where
     F: CacheableFn<Args>,
     Args: Serialize + Clone + 'static,
-    F::Output: Serialize + DeserializeOwned + Clone + PartialEq + 'static,
+    F::Output: Serialize + DeserializeOwned + Clone + PartialEq + Send + Sync + 'static,
 {
     use_cached_with(server_fn, args, CacheOptions::default())
 }
@@ -152,7 +152,7 @@ pub fn use_cached_with<F, Args>(
 where
     F: CacheableFn<Args>,
     Args: Serialize + Clone + 'static,
-    F::Output: Serialize + DeserializeOwned + Clone + PartialEq + 'static,
+    F::Output: Serialize + DeserializeOwned + Clone + PartialEq + Send + Sync + 'static,
 {
     let key = CacheKey::of(&server_fn, &args);
     use_cached_key_with(key, options, move || server_fn.call_with(args.clone()))
@@ -176,7 +176,7 @@ where
 /// [`invalidate_cached_key`](crate::invalidate_cached_key).
 pub fn use_cached_key<T, F, Fut>(key: CacheKey, fetch: F) -> Cached<T>
 where
-    T: Serialize + DeserializeOwned + Clone + PartialEq + 'static,
+    T: Serialize + DeserializeOwned + Clone + PartialEq + Send + Sync + 'static,
     F: Fn() -> Fut + 'static,
     Fut: Future<Output = Result<T>> + 'static,
 {
@@ -186,7 +186,7 @@ where
 /// [`use_cached_key`] with per-read [`CacheOptions`].
 pub fn use_cached_key_with<T, F, Fut>(key: CacheKey, options: CacheOptions, fetch: F) -> Cached<T>
 where
-    T: Serialize + DeserializeOwned + Clone + PartialEq + 'static,
+    T: Serialize + DeserializeOwned + Clone + PartialEq + Send + Sync + 'static,
     F: Fn() -> Fut + 'static,
     Fut: Future<Output = Result<T>> + 'static,
 {

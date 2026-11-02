@@ -13,10 +13,11 @@ use serde::Serialize;
 use std::{
     any::Any,
     borrow::Cow,
-    cell::{Cell, RefCell},
     collections::BTreeMap,
-    rc::Rc,
-    sync::OnceLock,
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -187,37 +188,58 @@ async fn revalidate_on_focus() {
 }
 
 struct MemoryEntry {
-    value: Rc<dyn Any>,
+    value: Arc<dyn Any + Send + Sync>,
     fetched_at: i64,
     accessed: u64,
     bytes: usize,
     measure: fn(&dyn Any) -> usize,
 }
 
-thread_local! {
-    static OWNER_GENERATION: Cell<u64> = const { Cell::new(0) };
+// Process-wide, not thread-local. On Android, Dioxus runs event handlers on
+// WebView worker threads while it renders on its own, so a handler saw an
+// empty cache of its own: `Cached::peek` answered `None` for a screen that
+// was showing data, and handler-side edits and invalidations missed the
+// entries the screens read.
+static OWNER_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-    static ACCESS: Cell<u64> = const { Cell::new(0) };
+static ACCESS: AtomicU64 = AtomicU64::new(0);
 
-    static MEMORY: RefCell<BTreeMap<CacheKey, MemoryEntry>> = const { RefCell::new(BTreeMap::new()) };
+static MEMORY: Mutex<BTreeMap<CacheKey, MemoryEntry>> = Mutex::new(BTreeMap::new());
 
-    /// Whether this run has called `set_cache_owner`, which allows writing to the
-    /// persistent store.
-    static OWNER_SET: Cell<bool> = const { Cell::new(false) };
+/// Whether this run has called `set_cache_owner`, which allows writing to the
+/// persistent store.
+static OWNER_SET: AtomicBool = AtomicBool::new(false);
 
-    /// Whether the persistent store holds a signed-in owner's data, which
-    /// allows reading it. Checked once, on the first restore.
-    static STORE_OWNED: Cell<Option<bool>> = const { Cell::new(None) };
-}
+/// Whether the persistent store holds a signed-in owner's data, which allows
+/// reading it. Checked once, on the first restore.
+static STORE_OWNED: Mutex<Option<bool>> = Mutex::new(None);
 
 pub(crate) fn owner_generation() -> u64 {
-    OWNER_GENERATION.get()
+    OWNER_GENERATION.load(Ordering::Relaxed)
 }
 
 fn next_access() -> u64 {
-    let next = ACCESS.get().wrapping_add(1);
-    ACCESS.set(next);
-    next
+    ACCESS.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+}
+
+/// The memory cache. A panic while it was held cannot leave an entry half
+/// written, so a poisoned lock is still usable.
+fn memory() -> MutexGuard<'static, BTreeMap<CacheKey, MemoryEntry>> {
+    MEMORY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn store_owned_flag() -> Option<bool> {
+    *STORE_OWNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn set_store_owned(owned: Option<bool>) {
+    *STORE_OWNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = owned;
 }
 
 fn trim_memory(memory: &mut BTreeMap<CacheKey, MemoryEntry>, limits: &CacheConfig) {
@@ -248,25 +270,28 @@ pub(crate) fn remembered<T: Clone + 'static>(key: &CacheKey) -> Option<(T, i64)>
     if !ENABLED {
         return None;
     }
-    MEMORY.with_borrow_mut(|memory| {
-        let entry = memory.get_mut(key)?;
-        entry.accessed = next_access();
-        let value = entry.value.downcast_ref::<T>()?.clone();
-        Some((value, entry.fetched_at))
-    })
+    let mut memory = memory();
+    let entry = memory.get_mut(key)?;
+    entry.accessed = next_access();
+    let value = entry.value.downcast_ref::<T>()?.clone();
+    Some((value, entry.fetched_at))
 }
 
-pub(crate) fn remember<T: Serialize + 'static>(key: &CacheKey, value: T, fetched_at: i64) {
+pub(crate) fn remember<T: Serialize + Send + Sync + 'static>(
+    key: &CacheKey,
+    value: T,
+    fetched_at: i64,
+) {
     if ENABLED {
         let Ok(bytes) = serde_json::to_vec(&value).map(|json| json.len()) else {
             return;
         };
         if bytes > config().max_bytes || config().max_entries == 0 {
-            MEMORY.with_borrow_mut(|memory| memory.remove(key));
+            memory().remove(key);
             return;
         }
         let entry = MemoryEntry {
-            value: Rc::new(value),
+            value: Arc::new(value),
             fetched_at,
             accessed: next_access(),
             bytes,
@@ -277,10 +302,9 @@ pub(crate) fn remember<T: Serialize + 'static>(key: &CacheKey, value: T, fetched
                     .map_or(usize::MAX, |json| json.len())
             },
         };
-        MEMORY.with_borrow_mut(|memory| {
-            memory.insert(key.clone(), entry);
-            trim_memory(memory, config());
-        });
+        let mut memory = memory();
+        memory.insert(key.clone(), entry);
+        trim_memory(&mut memory, config());
     }
 }
 
@@ -304,7 +328,7 @@ pub(crate) async fn restore<T: serde::de::DeserializeOwned>(key: &CacheKey) -> O
 }
 
 pub(crate) async fn persist<T: Serialize>(key: &CacheKey, value: &T) {
-    if !ENABLED || !OWNER_SET.get() {
+    if !ENABLED || !OWNER_SET.load(Ordering::Relaxed) {
         return;
     }
     let stored = Stored {
@@ -318,7 +342,7 @@ pub(crate) async fn persist<T: Serialize>(key: &CacheKey, value: &T) {
 
 async fn store_owned() -> bool {
     let generation = owner_generation();
-    if let Some(owned) = STORE_OWNED.get() {
+    if let Some(owned) = store_owned_flag() {
         return owned;
     }
     let owned = store::load(OWNER_KEY)
@@ -327,7 +351,7 @@ async fn store_owned() -> bool {
     if generation != owner_generation() {
         return false;
     }
-    STORE_OWNED.set(Some(owned));
+    set_store_owned(Some(owned));
     owned
 }
 
@@ -354,10 +378,10 @@ pub async fn set_cache_owner(owner: Option<String>) {
         return;
     }
     let generation = owner_generation().wrapping_add(1);
-    OWNER_GENERATION.set(generation);
-    OWNER_SET.set(false);
-    STORE_OWNED.set(Some(false));
-    MEMORY.with_borrow_mut(BTreeMap::clear);
+    OWNER_GENERATION.store(generation, Ordering::Relaxed);
+    OWNER_SET.store(false, Ordering::Relaxed);
+    set_store_owned(Some(false));
+    memory().clear();
     *EPOCH.write() += 1;
     let owner = owner.unwrap_or_default();
     let stored_owner = store::load(OWNER_KEY).await;
@@ -365,8 +389,8 @@ pub async fn set_cache_owner(owner: Option<String>) {
         return;
     }
     if !owner.is_empty() && stored_owner.as_deref() == Some(owner.as_str()) {
-        STORE_OWNED.set(Some(true));
-        OWNER_SET.set(true);
+        set_store_owned(Some(true));
+        OWNER_SET.store(true, Ordering::Relaxed);
         store::prune(generation).await;
         *EPOCH.write() += 1;
         return;
@@ -379,8 +403,8 @@ pub async fn set_cache_owner(owner: Option<String>) {
     if generation != owner_generation() {
         return;
     }
-    STORE_OWNED.set(Some(!owner.is_empty()));
-    OWNER_SET.set(!owner.is_empty());
+    set_store_owned(Some(!owner.is_empty()));
+    OWNER_SET.store(!owner.is_empty(), Ordering::Relaxed);
     *EPOCH.write() += 1;
 }
 
@@ -388,13 +412,11 @@ fn mark_stale(matches: impl Fn(&CacheKey) -> bool) {
     if !ENABLED {
         return;
     }
-    MEMORY.with_borrow_mut(|memory| {
-        for (key, entry) in memory.iter_mut() {
-            if matches(key) {
-                entry.fetched_at = STALE;
-            }
+    for (key, entry) in memory().iter_mut() {
+        if matches(key) {
+            entry.fetched_at = STALE;
         }
-    });
+    }
     *EPOCH.write() += 1;
 }
 
@@ -482,7 +504,7 @@ pub fn update_cached<F, Args>(server_fn: F, args: Args, update: impl FnOnce(&mut
 where
     F: CacheableFn<Args>,
     Args: Serialize,
-    F::Output: Clone + 'static,
+    F::Output: Clone + Send + Sync + 'static,
 {
     update_cached_key(&CacheKey::of(&server_fn, &args), update)
 }
@@ -493,7 +515,7 @@ where
 pub fn update_all_cached<F, Args>(server_fn: F, mut update: impl FnMut(&mut F::Output)) -> usize
 where
     F: CacheableFn<Args>,
-    F::Output: Clone + 'static,
+    F::Output: Clone + Send + Sync + 'static,
 {
     let _ = server_fn;
     let name = crate::key::fn_name::<F>();
@@ -501,7 +523,10 @@ where
 }
 
 /// [`update_cached`] for a read cached under a [`CacheKey`] you named.
-pub fn update_cached_key<T: Clone + 'static>(key: &CacheKey, update: impl FnOnce(&mut T)) -> bool {
+pub fn update_cached_key<T: Clone + Send + Sync + 'static>(
+    key: &CacheKey,
+    update: impl FnOnce(&mut T),
+) -> bool {
     let mut update = Some(update);
     edit_entries(|candidate| candidate == key, &mut |value: &mut T| {
         if let Some(update) = update.take() {
@@ -510,14 +535,15 @@ pub fn update_cached_key<T: Clone + 'static>(key: &CacheKey, update: impl FnOnce
     }) > 0
 }
 
-fn edit_entries<T: Clone + 'static>(
+fn edit_entries<T: Clone + Send + Sync + 'static>(
     matches: impl Fn(&CacheKey) -> bool,
     update: &mut dyn FnMut(&mut T),
 ) -> usize {
     if !ENABLED {
         return 0;
     }
-    let edited = MEMORY.with_borrow_mut(|memory| {
+    let edited = {
+        let mut memory = memory();
         let mut edited = 0;
         for (key, entry) in memory.iter_mut() {
             if !matches(key) {
@@ -526,19 +552,19 @@ fn edit_entries<T: Clone + 'static>(
             let Some(current) = entry.value.downcast_ref::<T>() else {
                 continue;
             };
-            // Copied rather than edited through the `Rc`: a screen still
+            // Copied rather than edited through the `Arc`: a screen still
             // holding the previous value must see a change arrive, not have
             // its value altered underneath it.
             let mut value = current.clone();
             update(&mut value);
             entry.bytes = (entry.measure)(&value);
             entry.accessed = next_access();
-            entry.value = Rc::new(value);
+            entry.value = Arc::new(value);
             edited += 1;
         }
-        trim_memory(memory, config());
+        trim_memory(&mut memory, config());
         edited
-    });
+    };
     if edited > 0 {
         // Mounted reads recheck their entry. It keeps its `fetched_at`, so a
         // fresh one shows the edit without refetching and a stale one still
@@ -556,25 +582,69 @@ mod tests {
 
     static FETCHES: AtomicUsize = AtomicUsize::new(0);
 
+    /// The cache is one per process, and the test harness runs tests on
+    /// parallel threads, so the tests that use it take turns.
+    fn serial() -> MutexGuard<'static, ()> {
+        static SERIAL: Mutex<()> = Mutex::new(());
+        SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Runs `test` on a runtime of its own while holding [`serial`].
+    fn run_serial(test: impl std::future::Future<Output = ()>) {
+        let _serial = serial();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a test runtime")
+            .block_on(test);
+    }
+
     #[test]
     fn capacity_evicts_the_least_recently_read_payload() {
-        MEMORY.with_borrow_mut(BTreeMap::clear);
+        let _serial = serial();
+        memory().clear();
         for name in ["old", "recent", "new"] {
             remember(&CacheKey::new(name), vec![1_u8; 8], 100);
         }
         remembered::<Vec<u8>>(&CacheKey::new("old")).unwrap();
-        MEMORY.with_borrow_mut(|memory| {
-            trim_memory(memory, &CacheConfig::new("test").max_entries(2))
-        });
+        trim_memory(&mut memory(), &CacheConfig::new("test").max_entries(2));
         assert!(remembered::<Vec<u8>>(&CacheKey::new("recent")).is_none());
         assert!(remembered::<Vec<u8>>(&CacheKey::new("old")).is_some());
-        MEMORY
-            .with_borrow_mut(|memory| trim_memory(memory, &CacheConfig::new("test").max_bytes(1)));
-        assert!(MEMORY.with_borrow(BTreeMap::is_empty));
+        trim_memory(&mut memory(), &CacheConfig::new("test").max_bytes(1));
+        assert!(memory().is_empty());
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn an_owner_switch_hides_a_mounted_answer_before_refetch() {
+    /// Android runs Dioxus event handlers on WebView worker threads, not the
+    /// thread that renders. A handler's `peek` and `update_cached` must
+    /// see the entries the screens read, under the same owner.
+    #[test]
+    fn another_thread_sees_the_same_cache() {
+        let _serial = serial();
+        let key = CacheKey::new("across-threads");
+        remember(&key, vec![7_u8], 100);
+        let generation = owner_generation();
+        let seen = std::thread::spawn(move || {
+            let seen = (owner_generation(), remembered::<Vec<u8>>(&key));
+            remember(&key, vec![7_u8, 8], 200);
+            seen
+        })
+        .join()
+        .unwrap();
+        assert_eq!(seen, (generation, Some((vec![7], 100))));
+        assert_eq!(
+            remembered::<Vec<u8>>(&CacheKey::new("across-threads")),
+            Some((vec![7, 8], 200))
+        );
+    }
+
+    #[test]
+    fn an_owner_switch_hides_a_mounted_answer_before_refetch() {
+        run_serial(an_owner_switch());
+    }
+
+    async fn an_owner_switch() {
         let first_generation = owner_generation();
         remember(&CacheKey::new("owner-switch"), first_generation, STALE);
         let mut dom = VirtualDom::new(|| {
@@ -649,9 +719,13 @@ mod tests {
         }
     }
 
-    /// One test, in order: the steps share the thread-local cache.
-    #[tokio::test(flavor = "current_thread")]
-    async fn an_update_shows_at_once_and_an_invalidation_reconciles_it() {
+    #[test]
+    fn an_update_shows_at_once_and_an_invalidation_reconciles_it() {
+        run_serial(update_then_invalidate());
+    }
+
+    /// One test, in order: the steps share the cache.
+    async fn update_then_invalidate() {
         let mut dom = VirtualDom::new(|| {
             let shown = use_signal(|| None);
             let pending = use_signal(|| false);
