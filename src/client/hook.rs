@@ -59,7 +59,11 @@ impl<T: 'static> Cached<T> {
     /// stays.
     pub fn read(&self) -> ReadableRef<'_, Signal<Option<Result<T>>>> {
         let _ = EPOCH();
-        if *self.generation.peek() != owner_generation() {
+        // Read, not peeked: a reader that lands in the gap after the owner
+        // changes sees `empty`, which never changes, so it must hear when the
+        // hook catches up. Peeked, a memo over this read stayed at "nothing"
+        // for good while the page around it showed the fetched value.
+        if *self.generation.read() != owner_generation() {
             self.empty.read()
         } else {
             self.data.read()

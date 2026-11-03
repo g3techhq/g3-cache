@@ -676,6 +676,40 @@ mod tests {
         assert_eq!(answer, first_generation + 1);
     }
 
+    #[test]
+    fn a_memo_over_a_read_recovers_after_an_owner_switch() {
+        run_serial(a_memo_after_an_owner_switch());
+    }
+
+    /// A memo that runs in the gap after the owner changes reads the hidden
+    /// `None`. It must rerun once the hook has the new owner's answer: a
+    /// Tawny feed page kept an empty grid over a full page until a refresh.
+    async fn a_memo_after_an_owner_switch() {
+        let mut dom = VirtualDom::new(|| {
+            let cached = use_cached_key(CacheKey::new("owner-switch-memo"), || {
+                let generation = owner_generation();
+                async move { Ok(generation) }
+            });
+            let shown = use_memo(move || match &*cached.read() {
+                Some(Ok(generation)) => Some(*generation),
+                _ => None,
+            });
+            use_context_provider(|| shown);
+            rsx! {}
+        });
+        dom.rebuild_in_place();
+        settle(&mut dom).await;
+        let shown = dom.in_scope(ScopeId::APP, consume_context::<Memo<Option<u64>>>);
+        assert!(dom.in_runtime(|| shown()).is_some());
+        dom.in_scope(ScopeId::APP, || {
+            spawn(async move {
+                set_cache_owner(Some("memo-account".into())).await;
+            })
+        });
+        settle(&mut dom).await;
+        assert_eq!(dom.in_runtime(|| shown()), Some(owner_generation()));
+    }
+
     fn key() -> CacheKey {
         CacheKey::new("numbers")
     }

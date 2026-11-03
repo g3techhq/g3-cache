@@ -18,6 +18,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   answered `None` for a screen showing data, and `update_cached` and
   invalidations missed what screens read. Cached values must now be
   `Send + Sync`.
+- A memo or effect over `Cached::read` that ran in the gap after an owner
+  change no longer stays at `None`: `read` now subscribes to the hook's
+  generation, so it reruns once the new owner's answer is in. A Tawny feed
+  page showed an empty grid over a full page until it was refreshed.
 
 ## [0.2.0] - 2026-09-26
 
