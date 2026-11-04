@@ -11,7 +11,7 @@ the wrong place.
 
 ## Setup
 
-`main` builds against Dioxus `=0.8.0-alpha.3` from the
+`main` (0.3) builds against Dioxus `=0.8.0-alpha.3` from the
 [Gateway3B fork](https://github.com/Gateway3B/dioxus) and is not published
 until Dioxus 0.8.0 ships; the 0.2 releases on crates.io are for Dioxus 0.7.9.
 Until then, take both from git:
@@ -19,7 +19,7 @@ Until then, take both from git:
 ```toml
 [dependencies]
 dioxus = { version = "=0.8.0-alpha.3", features = ["fullstack"] }
-g3-cache = "0.2"
+g3-cache = "0.3"
 
 [patch.crates-io]
 dioxus = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }

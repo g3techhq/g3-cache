@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - not yet released
+
+Published together with Dioxus 0.8.0; the date is set then.
+
+### Changed (breaking)
+
+- Version 0.3: depend on `g3-cache = "0.3"`. A `"0.2"` requirement no longer
+  matches `main`, so Cargo quietly takes 0.2.1 (Dioxus 0.7) from crates.io
+  instead of the `[patch.crates-io]` entry.
+- Cached values must be `Send + Sync`, and Dioxus 0.8 is required (both
+  below).
+
+### Changed
+
 - Build against Dioxus `=0.8.0-alpha.3` from the Gateway3B fork (upstream
   `main` plus g3 commits), taken through `[patch.crates-io]`. Apps must use
   the same fork; the 0.2 releases stay on Dioxus 0.7.9.
