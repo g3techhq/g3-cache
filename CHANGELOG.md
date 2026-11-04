@@ -9,10 +9,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Build against Dioxus `=0.8.0-alpha.3` from the Gateway3B fork (upstream
   `main` plus g3 commits), taken through `[patch.crates-io]`. Apps must use
   the same fork; the 0.2 releases stay on Dioxus 0.7.9.
-- Reject staged local shared-library dependencies in the commit hook.
-
-- Bound client memory and persistent storage with configurable `max_entries` (256) and `max_bytes` (32 MiB payload estimate); evict old entries and remove expired disk answers.
-- Reject late restores and fetches from previous cache owners and immediately hide their mounted answers.
 - Keep the client cache once per process rather than per thread. On Android,
   Dioxus runs event handlers on WebView worker threads, where `Cached::peek`
   answered `None` for a screen showing data, and `update_cached` and
@@ -28,7 +24,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   answer to decide what to evict. With a few hundred answers, opening a
   screen in a Tawny debug build froze a navigation for seconds. A save now
   evicts only when the store is over its limits, and reads just the stamp
-  of each answer when it does.
+  of each answer when it does. A `max_entries` or `max_bytes` below ten no
+  longer empties the store each time it fills.
+
+## [0.2.1] - 2026-10-11
+
+- Reject staged local shared-library dependencies in the commit hook.
+- Bound client memory and persistent storage with configurable `max_entries` (256) and `max_bytes` (32 MiB payload estimate); evict old entries and remove expired disk answers.
+- Reject late restores and fetches from previous cache owners and immediately hide their mounted answers.
 
 ## [0.2.0] - 2026-09-26
 
