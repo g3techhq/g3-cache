@@ -214,6 +214,55 @@ static OWNER_SET: AtomicBool = AtomicBool::new(false);
 /// reading it. Checked once, on the first restore.
 static STORE_OWNED: Mutex<Option<bool>> = Mutex::new(None);
 
+/// The owner the current owner generation belongs to (empty for nobody),
+/// with that generation: set when a [`set_cache_owner`] call starts it, and
+/// taken back if that call is dropped before it finishes. A later call for
+/// the same owner in the same generation has nothing to do.
+static GENERATION_OWNER: Mutex<Option<(u64, String)>> = Mutex::new(None);
+
+fn generation_owner() -> MutexGuard<'static, Option<(u64, String)>> {
+    GENERATION_OWNER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// One [`set_cache_owner`] call's claim on [`GENERATION_OWNER`]. Dropped
+/// unfinished (its task cancelled), it withdraws the claim, so the next
+/// call for that owner does the work again instead of trusting it.
+struct OwnerChange {
+    generation: u64,
+    finished: bool,
+}
+
+impl OwnerChange {
+    fn start(generation: u64, owner: &str) -> Self {
+        *generation_owner() = Some((generation, owner.to_owned()));
+        Self {
+            generation,
+            finished: false,
+        }
+    }
+
+    fn finish(mut self) {
+        self.finished = true;
+    }
+}
+
+impl Drop for OwnerChange {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let mut claim = generation_owner();
+        if claim
+            .as_ref()
+            .is_some_and(|(generation, _)| *generation == self.generation)
+        {
+            *claim = None;
+        }
+    }
+}
+
 pub(crate) fn owner_generation() -> u64 {
     OWNER_GENERATION.load(Ordering::Relaxed)
 }
@@ -361,7 +410,10 @@ async fn store_owned() -> bool {
 ///
 /// When the owner differs from the one the persistent store was written
 /// for, or is `None`, the whole cache (memory and store) is emptied, so one
-/// person never sees another's lists on a shared device.
+/// person never sees another's lists on a shared device. Calling it again
+/// with the owner the last call set (the same id, or `None` twice) does
+/// nothing, even while that call is still running, so it is safe to call on
+/// every session check.
 ///
 /// Pass `None` only once you know nobody is signed in, never while still
 /// finding out: it empties the cache, so an app that says "nobody" before
@@ -377,13 +429,23 @@ pub async fn set_cache_owner(owner: Option<String>) {
     if !ENABLED {
         return;
     }
+    let owner = owner.unwrap_or_default();
+    // The same owner again (a session check that reran, a layout that
+    // remounted): the cache already holds, or is loading, this owner's data.
+    // Starting over would empty every mounted screen until it refetched.
+    if generation_owner()
+        .as_ref()
+        .is_some_and(|(generation, settled)| *generation == owner_generation() && *settled == owner)
+    {
+        return;
+    }
     let generation = owner_generation().wrapping_add(1);
     OWNER_GENERATION.store(generation, Ordering::Relaxed);
+    let change = OwnerChange::start(generation, &owner);
     OWNER_SET.store(false, Ordering::Relaxed);
     set_store_owned(Some(false));
     memory().clear();
     *EPOCH.write() += 1;
-    let owner = owner.unwrap_or_default();
     let stored_owner = store::load(OWNER_KEY).await;
     if generation != owner_generation() {
         return;
@@ -392,6 +454,7 @@ pub async fn set_cache_owner(owner: Option<String>) {
         set_store_owned(Some(true));
         OWNER_SET.store(true, Ordering::Relaxed);
         store::prune(generation).await;
+        change.finish();
         *EPOCH.write() += 1;
         return;
     }
@@ -405,6 +468,7 @@ pub async fn set_cache_owner(owner: Option<String>) {
     }
     set_store_owned(Some(!owner.is_empty()));
     OWNER_SET.store(!owner.is_empty(), Ordering::Relaxed);
+    change.finish();
     *EPOCH.write() += 1;
 }
 
@@ -674,6 +738,37 @@ mod tests {
         let answer =
             dom.in_runtime(|| cached.peek().as_ref().unwrap().as_ref().unwrap().to_owned());
         assert_eq!(answer, first_generation + 1);
+    }
+
+    #[test]
+    fn the_same_owner_again_keeps_the_cache() {
+        run_serial(the_same_owner_again());
+    }
+
+    /// A session check that reruns says the same owner again. That must not
+    /// empty memory, or every mounted screen flashes empty until it refetches.
+    async fn the_same_owner_again() {
+        let mut dom = VirtualDom::new(|| rsx! {});
+        dom.rebuild_in_place();
+        let owner = |id: &'static str| {
+            move || {
+                spawn(async move { set_cache_owner(Some(id.into())).await });
+            }
+        };
+        dom.in_scope(ScopeId::APP, owner("same-owner"));
+        settle(&mut dom).await;
+        let generation = owner_generation();
+        let key = CacheKey::new("same-owner-answer");
+        remember(&key, vec![5_u8], 100);
+        dom.in_scope(ScopeId::APP, owner("same-owner"));
+        settle(&mut dom).await;
+        assert_eq!(owner_generation(), generation);
+        assert_eq!(remembered::<Vec<u8>>(&key), Some((vec![5], 100)));
+        // Another owner still empties it.
+        dom.in_scope(ScopeId::APP, owner("other-owner"));
+        settle(&mut dom).await;
+        assert_ne!(owner_generation(), generation);
+        assert!(remembered::<Vec<u8>>(&key).is_none());
     }
 
     #[test]

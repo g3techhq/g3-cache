@@ -26,6 +26,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   evicts only when the store is over its limits, and reads just the stamp
   of each answer when it does. A `max_entries` or `max_bytes` below ten no
   longer empties the store each time it fills.
+- `set_cache_owner` with the owner the cache already settled on does
+  nothing. It used to start over each time, emptying memory, so every mounted
+  screen flashed empty when a session check reran.
 
 ## [0.2.1] - 2026-10-11
 
