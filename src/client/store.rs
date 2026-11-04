@@ -133,13 +133,27 @@ mod backend {
 
     /// Desktop apps keep it in the user's cache directory. Desktop runs of
     /// a mobile build (the simulator host, `dx serve`) use the temp directory.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(all(not(any(target_os = "android", target_os = "ios")), not(test)))]
     fn cache_dir() -> Option<PathBuf> {
         #[cfg(feature = "desktop")]
         if let Some(dir) = dirs::cache_dir() {
             return Some(dir.join("g3-cache"));
         }
         Some(std::env::temp_dir().join("g3-cache"))
+    }
+
+    /// Tests get a store of their own, emptied when first opened. A store
+    /// shared with earlier runs (and with the other test processes nextest
+    /// runs at once) answered with their owners and their saved answers, so
+    /// an owner switch to an owner an earlier run had stored found nothing
+    /// to clear and restored that run's answer.
+    #[cfg(all(not(any(target_os = "android", target_os = "ios")), test))]
+    fn cache_dir() -> Option<PathBuf> {
+        let dir = std::env::temp_dir()
+            .join("g3-cache-tests")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        Some(dir)
     }
 
     pub(crate) async fn load(key: &str) -> Option<String> {

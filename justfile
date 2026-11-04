@@ -39,6 +39,7 @@ lint-strict:
 test:
     cargo nextest run --features server
     cargo nextest run --lib
+    cargo nextest run --lib --features desktop
     cargo nextest run --manifest-path macros/Cargo.toml --no-tests pass
     cargo test --doc --features server
     cargo test --doc --manifest-path macros/Cargo.toml

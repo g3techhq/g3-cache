@@ -729,9 +729,19 @@ mod tests {
         );
         dom.in_scope(ScopeId::APP, || {
             spawn(async move {
-                set_cache_owner(Some("another-account".into())).await;
+                // Checked before this task yields: a persistent store (the
+                // `desktop` feature) answers from another thread, and while
+                // the switch waits for it the resource reruns.
+                let mut switch = std::pin::pin!(set_cache_owner(Some("another-account".into())));
+                let switched = std::future::poll_fn(|context| {
+                    std::task::Poll::Ready(switch.as_mut().poll(context).is_ready())
+                })
+                .await;
                 // The resource has not rerun yet. Its old signal must be hidden.
                 assert!(cached.peek().is_none());
+                if !switched {
+                    switch.await;
+                }
             })
         });
         settle(&mut dom).await;
