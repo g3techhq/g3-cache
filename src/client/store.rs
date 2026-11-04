@@ -65,7 +65,14 @@ fn eviction_keys(
 /// Nine tenths of `limit`, rounded up, so a small limit keeps its last entries.
 #[cfg(any(
     test,
-    all(any(feature = "mobile", feature = "desktop"), not(feature = "server"))
+    all(
+        not(feature = "server"),
+        any(
+            feature = "mobile",
+            feature = "desktop",
+            all(feature = "web", target_arch = "wasm32")
+        )
+    )
 ))]
 fn nine_tenths(limit: usize) -> usize {
     limit - limit / 10
@@ -280,10 +287,24 @@ mod backend {
 mod backend {
     use futures_channel::oneshot;
     use rexie::{ObjectStore, Rexie, TransactionMode};
-    use std::future::Future;
+    use std::{
+        collections::HashSet,
+        future::Future,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
     use wasm_bindgen::JsValue;
 
     const ENTRIES: &str = "entries";
+
+    /// Not yet measured this session.
+    const UNMEASURED: usize = usize::MAX;
+
+    /// Bytes stored, as of the last full scan plus every save since. A save
+    /// that overwrites an answer counts it twice, so this can only be too
+    /// high, which costs at worst an early scan that finds nothing to evict.
+    /// Saves from another tab of the app are only seen by the next scan; the
+    /// entry count, which IndexedDB keeps, always includes them.
+    static STORED_BYTES: AtomicUsize = AtomicUsize::new(UNMEASURED);
 
     /// Runs `work` to completion on a task of its own, and waits for it.
     ///
@@ -345,28 +366,72 @@ mod backend {
             else {
                 return;
             };
-            if let Ok(store) = transaction.store(ENTRIES) {
-                let _ = store
+            if let Ok(store) = transaction.store(ENTRIES)
+                && store
                     .put(&JsValue::from_str(&value), Some(&JsValue::from_str(&key)))
-                    .await;
-                trim(&store).await;
+                    .await
+                    .is_ok()
+            {
+                trim_if_full(&store, value.len()).await;
             }
             let _ = transaction.done().await;
         })
         .await;
     }
 
-    async fn trim(store: &rexie::Store) {
+    /// Evicts only once the store is over its limits, as the redb store
+    /// does. Scanning and parsing every stored answer on each save ran on the
+    /// browser's main thread and cost as much as the whole store. The count
+    /// is IndexedDB's own; the bytes are tracked between scans (see
+    /// [`STORED_BYTES`]), so the first save of a session measures them once.
+    /// Expired answers wait for [`prune`]; a read already ignores them.
+    async fn trim_if_full(store: &rexie::Store, added: usize) {
+        let limits = super::super::config();
+        let Ok(count) = store.count(None).await else {
+            return;
+        };
+        let count = usize::try_from(count).unwrap_or(usize::MAX);
+        let bytes = match STORED_BYTES.load(Ordering::Relaxed) {
+            UNMEASURED => UNMEASURED,
+            bytes => bytes.saturating_add(added),
+        };
+        STORED_BYTES.store(bytes, Ordering::Relaxed);
+        if count > limits.max_entries || bytes > limits.max_bytes {
+            // Down to nine tenths, so the next few saves do not each come
+            // back here for one more entry.
+            let below = limits
+                .clone()
+                .max_entries(super::nine_tenths(limits.max_entries))
+                .max_bytes(super::nine_tenths(limits.max_bytes));
+            trim(store, &below).await;
+        }
+    }
+
+    /// Evicts by `limits`, and records the bytes left behind.
+    async fn trim(store: &rexie::Store, limits: &super::super::CacheConfig) {
         let Ok(entries) = store.scan(None, None, None, None).await else {
             return;
         };
-        let entries = entries
+        let entries: Vec<(String, String)> = entries
             .into_iter()
             .filter_map(|(key, value)| Some((key.as_string()?, value.as_string()?)))
             .collect();
-        for key in super::eviction_keys(entries, super::super::config(), super::super::now_ms()) {
-            let _ = store.delete(JsValue::from_str(&key)).await;
+        let sizes: Vec<(String, usize)> = entries
+            .iter()
+            .map(|(key, value)| (key.clone(), value.len()))
+            .collect();
+        let mut removed = HashSet::new();
+        for key in super::eviction_keys(entries, limits, super::super::now_ms()) {
+            if store.delete(JsValue::from_str(&key)).await.is_ok() {
+                removed.insert(key);
+            }
         }
+        let kept = sizes
+            .iter()
+            .filter(|(key, _)| !removed.contains(key))
+            .map(|(_, size)| size)
+            .sum();
+        STORED_BYTES.store(kept, Ordering::Relaxed);
     }
 
     pub(crate) async fn prune(generation: u64) {
@@ -380,7 +445,7 @@ mod backend {
                 return;
             };
             if let Ok(store) = transaction.store(ENTRIES) {
-                trim(&store).await;
+                trim(&store, super::super::config()).await;
             }
             let _ = transaction.done().await;
         })
@@ -397,8 +462,10 @@ mod backend {
             else {
                 return;
             };
-            if let Ok(store) = transaction.store(ENTRIES) {
-                let _ = store.clear().await;
+            if let Ok(store) = transaction.store(ENTRIES)
+                && store.clear().await.is_ok()
+            {
+                STORED_BYTES.store(0, Ordering::Relaxed);
             }
             let _ = transaction.done().await;
         })

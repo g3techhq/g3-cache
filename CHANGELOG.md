@@ -29,6 +29,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `set_cache_owner` with the owner the cache already settled on does
   nothing. It used to start over each time, emptying memory, so every mounted
   screen flashed empty when a session check reran.
+- The web store evicts only when it is over its limits, as the native store
+  does. Every save scanned and parsed every IndexedDB entry on the browser's
+  main thread; now a save asks IndexedDB for the entry count, and stored bytes
+  are measured once per session and tracked between scans.
 
 ## [0.2.1] - 2026-10-11
 
