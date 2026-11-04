@@ -22,6 +22,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   change no longer stays at `None`: `read` now subscribes to the hook's
   generation, so it reruns once the new owner's answer is in. A Tawny feed
   page showed an empty grid over a full page until it was refreshed.
+- Mobile and desktop write the persistent store on a thread of their own.
+  Writes ran on the thread that awaited them, which on Android renders the
+  app and answers the WebView, and each save read and parsed every stored
+  answer to decide what to evict. With a few hundred answers, opening a
+  screen in a Tawny debug build froze a navigation for seconds. A save now
+  evicts only when the store is over its limits, and reads just the stamp
+  of each answer when it does.
 
 ## [0.2.0] - 2026-09-26
 

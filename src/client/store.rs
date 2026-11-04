@@ -30,9 +30,15 @@ fn eviction_keys(
         if key == super::OWNER_KEY {
             continue;
         }
-        let saved_at = serde_json::from_str::<serde_json::Value>(&value)
+        // Only the stamp. Building a `Value` of every stored answer to read one
+        // number was most of the cost of a save.
+        #[derive(serde::Deserialize)]
+        struct Stamp {
+            saved_at: i64,
+        }
+        let saved_at = serde_json::from_str::<Stamp>(&value)
             .ok()
-            .and_then(|json| json.get("saved_at").and_then(serde_json::Value::as_i64));
+            .map(|stamp| stamp.saved_at);
         match saved_at {
             Some(saved_at)
                 if now.saturating_sub(saved_at) < keep_for && value.len() <= limits.max_bytes =>
@@ -127,56 +133,130 @@ mod backend {
         Some(value.value().to_string())
     }
 
-    pub(crate) async fn save(key: &str, value: &str, generation: u64) {
-        if generation != super::super::owner_generation() {
-            return;
+    type Job = Box<dyn FnOnce() + Send>;
+
+    /// Runs `work` on the store's writer thread and waits for it there.
+    ///
+    /// Writes ran on whichever thread awaited them, which on Android is the
+    /// one that renders the app and answers the WebView. A write transaction
+    /// with its commit took long enough on a phone that a navigation waiting
+    /// for that thread froze the screen for seconds. One thread keeps writes
+    /// in the order they were asked for; the caller's task only waits.
+    async fn on_writer(work: impl FnOnce() + Send + 'static) {
+        static WRITER: OnceLock<Option<std::sync::mpsc::Sender<Job>>> = OnceLock::new();
+        let writer = WRITER.get_or_init(|| {
+            let (sender, jobs) = std::sync::mpsc::channel::<Job>();
+            std::thread::Builder::new()
+                .name("g3-cache-store".into())
+                .spawn(move || {
+                    for job in jobs {
+                        job();
+                    }
+                })
+                .ok()
+                .map(|_| sender)
+        });
+        let (done, finished) = futures_channel::oneshot::channel();
+        let job: Job = Box::new(move || {
+            work();
+            let _ = done.send(());
+        });
+        match writer {
+            Some(writer) => {
+                if let Err(refused) = writer.send(job) {
+                    (refused.0)();
+                }
+            }
+            // No thread to be had: slower here than nowhere.
+            None => job(),
         }
-        let Some(database) = database() else { return };
-        let Ok(write) = database.begin_write() else {
-            return;
-        };
-        if let Ok(mut table) = write.open_table(ENTRIES) {
-            let _ = table.insert(key, value);
-            trim(&mut table);
-        }
-        let _ = write.commit();
+        let _ = finished.await;
     }
 
-    fn trim(table: &mut redb::Table<'_, &str, &str>) {
+    pub(crate) async fn save(key: &str, value: &str, generation: u64) {
+        let (key, value) = (key.to_string(), value.to_string());
+        on_writer(move || {
+            // Checked where it runs: the owner can change while this waits.
+            if generation != super::super::owner_generation() {
+                return;
+            }
+            let Some(database) = database() else { return };
+            let Ok(write) = database.begin_write() else {
+                return;
+            };
+            if let Ok(mut table) = write.open_table(ENTRIES) {
+                let _ = table.insert(key.as_str(), value.as_str());
+                trim_if_full(&mut table);
+            }
+            let _ = write.commit();
+        })
+        .await;
+    }
+
+    /// Evicts only once the store is over its limits, which lengths alone can
+    /// tell. Reading every stored answer on every save made a save cost as
+    /// much as the whole store. Expired answers wait for [`prune`]; a read
+    /// already ignores them.
+    fn trim_if_full(table: &mut redb::Table<'_, &str, &str>) {
+        let limits = super::super::config();
+        let Ok(iter) = table.iter() else { return };
+        let (count, bytes) = iter
+            .filter_map(Result::ok)
+            .fold((0_usize, 0_usize), |(count, bytes), (_, value)| {
+                (count + 1, bytes + value.value().len())
+            });
+        if count > limits.max_entries || bytes > limits.max_bytes {
+            // Down to nine tenths, so the next few saves do not each come
+            // back here for one more entry.
+            let below = limits
+                .clone()
+                .max_entries(limits.max_entries / 10 * 9)
+                .max_bytes(limits.max_bytes / 10 * 9);
+            trim(table, &below);
+        }
+    }
+
+    fn trim(table: &mut redb::Table<'_, &str, &str>, limits: &super::super::CacheConfig) {
         let Ok(iter) = table.iter() else { return };
         let entries = iter
             .filter_map(Result::ok)
             .map(|(key, value)| (key.value().to_string(), value.value().to_string()))
             .collect();
-        for key in super::eviction_keys(entries, super::super::config(), super::super::now_ms()) {
+        for key in super::eviction_keys(entries, limits, super::super::now_ms()) {
             let _ = table.remove(key.as_str());
         }
     }
 
     pub(crate) async fn prune(generation: u64) {
-        if generation != super::super::owner_generation() {
-            return;
-        }
-        let Some(database) = database() else { return };
-        let Ok(write) = database.begin_write() else {
-            return;
-        };
-        if let Ok(mut table) = write.open_table(ENTRIES) {
-            trim(&mut table);
-        }
-        let _ = write.commit();
+        on_writer(move || {
+            if generation != super::super::owner_generation() {
+                return;
+            }
+            let Some(database) = database() else { return };
+            let Ok(write) = database.begin_write() else {
+                return;
+            };
+            if let Ok(mut table) = write.open_table(ENTRIES) {
+                trim(&mut table, super::super::config());
+            }
+            let _ = write.commit();
+        })
+        .await;
     }
 
     pub(crate) async fn clear(generation: u64) {
-        if generation != super::super::owner_generation() {
-            return;
-        }
-        let Some(database) = database() else { return };
-        let Ok(write) = database.begin_write() else {
-            return;
-        };
-        let _ = write.delete_table(ENTRIES);
-        let _ = write.commit();
+        on_writer(move || {
+            if generation != super::super::owner_generation() {
+                return;
+            }
+            let Some(database) = database() else { return };
+            let Ok(write) = database.begin_write() else {
+                return;
+            };
+            let _ = write.delete_table(ENTRIES);
+            let _ = write.commit();
+        })
+        .await;
     }
 }
 
