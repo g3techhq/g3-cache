@@ -28,13 +28,25 @@ lint:
     cargo clippy --all-targets --no-deps --features server
     cargo clippy --manifest-path macros/Cargo.toml --all-targets --no-deps
 
-lint-strict:
+lint-strict: && lint-strict-ios
     cargo clippy --manifest-path testbed/Cargo.toml --all-targets --no-deps -- -D warnings
     cargo clippy --all-targets --no-deps --features server -- -D warnings
     cargo clippy --no-deps --features mobile -- -D warnings
     cargo clippy --no-deps --features desktop -- -D warnings
     cargo clippy --no-deps --features web --target wasm32-unknown-unknown -- -D warnings
     cargo clippy --manifest-path macros/Cargo.toml --all-targets --no-deps -- -D warnings
+
+# The store's iOS half (its cache directory) is compiled only for iOS, and
+# Dioxus's asset crate pulls in objc2 there, whose build script needs Xcode,
+# so only a Mac can lint that target.
+[macos]
+lint-strict-ios:
+    cargo clippy --no-deps --target aarch64-apple-ios --features mobile -- -D warnings
+
+[linux]
+[windows]
+lint-strict-ios:
+    @echo "Skipping aarch64-apple-ios: it needs Xcode."
 
 test:
     cargo nextest run --features server
