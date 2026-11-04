@@ -62,6 +62,15 @@ fn eviction_keys(
     remove
 }
 
+/// Nine tenths of `limit`, rounded up, so a small limit keeps its last entries.
+#[cfg(any(
+    test,
+    all(any(feature = "mobile", feature = "desktop"), not(feature = "server"))
+))]
+fn nine_tenths(limit: usize) -> usize {
+    limit - limit / 10
+}
+
 #[cfg(all(any(feature = "mobile", feature = "desktop"), not(feature = "server")))]
 mod backend {
     use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
@@ -207,11 +216,12 @@ mod backend {
             });
         if count > limits.max_entries || bytes > limits.max_bytes {
             // Down to nine tenths, so the next few saves do not each come
-            // back here for one more entry.
+            // back here for one more entry. Rounded up: a limit under ten
+            // would otherwise round down to zero and empty the store.
             let below = limits
                 .clone()
-                .max_entries(limits.max_entries / 10 * 9)
-                .max_bytes(limits.max_bytes / 10 * 9);
+                .max_entries(super::nine_tenths(limits.max_entries))
+                .max_bytes(super::nine_tenths(limits.max_bytes));
             trim(table, &below);
         }
     }
@@ -425,6 +435,14 @@ mod backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trimming_a_full_store_never_rounds_a_small_limit_down_to_zero() {
+        assert_eq!(nine_tenths(256), 231);
+        assert_eq!(nine_tenths(9), 9);
+        assert_eq!(nine_tenths(1), 1);
+        assert_eq!(nine_tenths(0), 0);
+    }
 
     #[test]
     fn persistent_eviction_removes_expiry_then_oldest_and_keeps_the_owner() {
