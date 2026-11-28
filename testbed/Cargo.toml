@@ -9,7 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
-dioxus = { version = "=0.8.0-alpha.3", features = ["fullstack"] }
+dioxus = { version = "=0.8.0-alpha.4", features = ["fullstack"] }
 g3-cache = { path = ".." }
 serde = { version = "1.0.217", features = ["derive"] }
 
