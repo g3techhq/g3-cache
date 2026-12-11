@@ -439,6 +439,14 @@ pub async fn set_cache_owner(owner: Option<String>) {
     {
         return;
     }
+    // The first owner of this run, and the one the store already holds (the
+    // usual launch): what the screens restored from the store before this call
+    // is that owner's, so it stands. Starting a new generation here would throw
+    // those reads away and hold the screens back until the store had been
+    // checked again, which on a cold start is most of the first paint.
+    if !owner.is_empty() && generation_owner().is_none() && confirm_stored_owner(&owner).await {
+        return;
+    }
     let generation = owner_generation().wrapping_add(1);
     OWNER_GENERATION.store(generation, Ordering::Relaxed);
     let change = OwnerChange::start(generation, &owner);
@@ -470,6 +478,28 @@ pub async fn set_cache_owner(owner: Option<String>) {
     OWNER_SET.store(!owner.is_empty(), Ordering::Relaxed);
     change.finish();
     *EPOCH.write() += 1;
+}
+
+/// Takes `owner` as this run's owner without a new generation, if the store
+/// was written for that owner and nothing changed the generation meanwhile.
+/// Returns whether it did; otherwise the caller starts a new generation.
+async fn confirm_stored_owner(owner: &str) -> bool {
+    let generation = owner_generation();
+    let stored_owner = store::load(OWNER_KEY).await;
+    // Another call claimed the generation, or something bumped it, while the
+    // store answered: that call decides.
+    if generation != owner_generation()
+        || generation_owner().is_some()
+        || stored_owner.as_deref() != Some(owner)
+    {
+        return false;
+    }
+    let change = OwnerChange::start(generation, owner);
+    set_store_owned(Some(true));
+    OWNER_SET.store(true, Ordering::Relaxed);
+    change.finish();
+    store::prune(generation).await;
+    true
 }
 
 fn mark_stale(matches: impl Fn(&CacheKey) -> bool) {

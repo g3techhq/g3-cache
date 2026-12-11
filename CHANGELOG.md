@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A cold start no longer throws away what the screens restored from the
+  store. The first `set_cache_owner` of a run, for the owner the store was
+  written for, used to start a new generation: every read restoring at the
+  time was discarded and started again once the store had been checked, which
+  held the first screen back by most of its paint. It now keeps them; another
+  owner still empties the cache as before.
+
 ## [0.3.0] - not yet released
 
 Published together with Dioxus 0.8.0; the date is set then.
