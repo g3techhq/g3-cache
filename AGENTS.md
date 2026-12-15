@@ -22,7 +22,7 @@ every screen through it.
 
 | Piece | Version | Reference |
 | --- | --- | --- |
-| Dioxus (fullstack) | `=0.8.0-alpha.3`, from the [Gateway3B fork](https://github.com/Gateway3B/dioxus) via `[patch.crates-io]` | the fork's `G3-PATCHES.md`, and g3-stack's `docs/dioxus/patterns.md` |
+| Dioxus (fullstack) | `=0.8.0-alpha.4`, from the [Gateway3B fork](https://github.com/Gateway3B/dioxus) via `[patch.crates-io]` | the fork's `G3-PATCHES.md`, and g3-stack's `docs/dioxus/patterns.md` |
 | Rust | edition 2024 | `rust-toolchain.toml` |
 
 **Your training data does not know this crate, and is probably wrong about
@@ -110,10 +110,9 @@ If you could not do one of these, say which and why.
 
 - Releases publish from `publish-crates.yml` (crates.io trusted publishing).
   Do not run `cargo publish` by hand, and do not release without the
-  maintainer's go-ahead. Nothing is published while the crate builds only
-  against the Dioxus fork: a release that needs a `[patch]` is broken for
-  everyone else. Apps take `main` by git until Dioxus 0.8.0 ships.
-- Pin `dioxus` exactly (`=0.8.0-alpha.3`) and take it from the fork through
+  maintainer's go-ahead. A release must build with upstream Dioxus from
+  crates.io: one that needs a `[patch]` is broken for everyone else.
+- Pin `dioxus` exactly (`=0.8.0-alpha.4`) and take it from the fork through
   `[patch.crates-io]`, in the root manifest and the test bed's. Local builds
   are pointed at sibling checkouts by a config outside the repository; never
   commit a `Cargo.lock` that resolves to local paths.
