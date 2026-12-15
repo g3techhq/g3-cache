@@ -4,7 +4,9 @@ all-features = false
 features = ["server"]
 
 [advisories]
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained (no vulnerability); used for local dates and also reached through Dioxus. Revisit when the ecosystem settles on a successor" },
+]
 
 [licenses]
 allow = [
